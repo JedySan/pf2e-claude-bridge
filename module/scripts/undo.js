@@ -1,4 +1,5 @@
-// Отмена действий автоматики и Claude: урон, лечение, состояния, эффекты.
+// Отмена действий автоматики и Claude: урон, лечение, состояния, эффекты, а для команд
+// инвентаря — предметы (количество, экипировка, руны, контейнер) и монеты.
 //
 // Операции оборачиваются в undoGroup(); каждая функция из pf2e-ops перед изменением актёра
 // вызывает track(actor) — снимок «до». В конце группы снимаем «после».
@@ -13,20 +14,23 @@ const stack = [];
 let current = null;
 
 const TRACKED = new Set(["condition", "effect"]);
+const PHYSICAL = new Set(["weapon", "armor", "shield", "equipment", "consumable", "treasure", "backpack", "book"]);
 
-function snap(actor) {
+// Предметы снимаются только в операциях с инвентарём: у героя их может быть сотня, а урон и
+// состояния применяются часто — незачем копировать всю сумку на каждый удар.
+function snap(actor, inventory = false) {
   const hp = actor.system?.attributes?.hp ?? {};
   const items = {};
   for (const i of actor.items) {
-    if (TRACKED.has(i.type)) items[i.id] = i.toObject();
+    if (TRACKED.has(i.type) || (inventory && PHYSICAL.has(i.type))) items[i.id] = i.toObject();
   }
   return { hp: hp.value ?? 0, temp: hp.temp ?? 0, items };
 }
 
-/** Запомнить состояние актёра до изменения (вызывается из pf2e-ops). */
+/** Запомнить состояние актёра до изменения (вызывается из pf2e-ops и команд инвентаря). */
 export function track(actor) {
   if (!current || !actor?.uuid || current.snaps.has(actor.uuid)) return;
-  current.snaps.set(actor.uuid, { uuid: actor.uuid, name: actor.name, before: snap(actor) });
+  current.snaps.set(actor.uuid, { uuid: actor.uuid, name: actor.name, before: snap(actor, current.inventory) });
 }
 
 // Группы выполняются строго по очереди: автоматика срабатывает на хуки чата параллельно
@@ -46,9 +50,9 @@ function acquire() {
 }
 
 /** Выполнить fn как одну отменяемую операцию. Операции идут по очереди, по одной. */
-export async function undoGroup(label, fn, { messageId } = {}) {
+export async function undoGroup(label, fn, { messageId, inventory = false } = {}) {
   const release = await acquire();
-  current = { label, messageIds: [].concat(messageId ?? []), snaps: new Map() };
+  current = { label, messageIds: [].concat(messageId ?? []), snaps: new Map(), inventory };
   const g = current;
   try {
     return await fn();
@@ -58,11 +62,11 @@ export async function undoGroup(label, fn, { messageId } = {}) {
     const snaps = [...g.snaps.values()];
     for (const s of snaps) {
       const a = fromUuidSync(s.uuid);
-      s.after = a ? snap(a) : s.before;
+      s.after = a ? snap(a, g.inventory) : s.before;
     }
     const changed = snaps.filter((s) => s.after.hp !== s.before.hp || s.after.temp !== s.before.temp
       || JSON.stringify(Object.keys(s.after.items).sort()) !== JSON.stringify(Object.keys(s.before.items).sort())
-      || Object.keys(s.after.items).some((id) => valueOf(s.after.items[id]) !== valueOf(s.before.items[id])));
+      || Object.keys(s.after.items).some((id) => sigOf(s.after.items[id]) !== sigOf(s.before.items[id])));
     if (changed.length) {
       stack.push({ id: foundry.utils.randomID(), label: g.label, messageIds: g.messageIds, at: Date.now(), snaps: changed });
       while (stack.length > MAX) stack.shift();
@@ -72,6 +76,14 @@ export async function undoGroup(label, fn, { messageId } = {}) {
 }
 
 const valueOf = (item) => item?.system?.value?.value ?? null;
+const qtyOf = (item) => item?.system?.quantity ?? null;
+
+// Что у предмета может поменять операция: значение состояния, количество, экипировка, руны, контейнер.
+const RESTORE_FIELDS = ["value", "quantity", "equipped", "runes", "containerId"];
+function sigOf(item) {
+  const sys = item?.system ?? {};
+  return JSON.stringify(RESTORE_FIELDS.map((f) => sys[f] ?? null));
+}
 
 function describe(e) {
   return {
@@ -85,8 +97,11 @@ function describe(e) {
       const dt = s.after.temp - s.before.temp;
       if (dt) parts.push(`врем. HP ${dt > 0 ? "+" : ""}${dt}`);
       for (const [id, it] of Object.entries(s.after.items)) {
-        if (!s.before.items[id]) parts.push(`+${it.name}`);
-        else if (valueOf(it) !== valueOf(s.before.items[id])) parts.push(`${it.name} ${valueOf(s.before.items[id])}→${valueOf(it)}`);
+        const was = s.before.items[id];
+        if (!was) parts.push(`+${it.name}${qtyOf(it) > 1 ? ` ×${qtyOf(it)}` : ""}`);
+        else if (valueOf(it) !== valueOf(was)) parts.push(`${it.name} ${valueOf(was)}→${valueOf(it)}`);
+        else if (qtyOf(it) !== qtyOf(was)) parts.push(`${it.name} ×${qtyOf(was)}→×${qtyOf(it)}`);
+        else if (sigOf(it) !== sigOf(was)) parts.push(`${it.name}: изменён`);
       }
       for (const [id, it] of Object.entries(s.before.items)) if (!s.after.items[id]) parts.push(`−${it.name}`);
       return `${s.name}: ${parts.join(", ")}`;
@@ -133,13 +148,16 @@ export async function undo({ id, messageId } = {}) {
     // Удалённое операцией — вернуть.
     const removed = Object.entries(s.before.items).filter(([iid]) => !s.after.items[iid] && !actor.items.get(iid)).map(([, d]) => d);
     if (removed.length) await actor.createEmbeddedDocuments("Item", removed, { keepId: true });
-    // Изменённое значение (Испуган 1→2) — вернуть, если с тех пор не трогали.
+    // Изменённое (Испуган 1→2, количество, экипировка, руны) — вернуть, если с тех пор не трогали.
     for (const [iid, after] of Object.entries(s.after.items)) {
       const before = s.before.items[iid];
       const item = actor.items.get(iid);
-      if (before && item && valueOf(before) !== valueOf(after) && item.system?.value?.value === valueOf(after)) {
-        await item.update({ "system.value.value": valueOf(before) });
+      if (!before || !item || sigOf(before) === sigOf(after) || sigOf(item.toObject()) !== sigOf(after)) continue;
+      const upd = {};
+      for (const f of RESTORE_FIELDS) {
+        if (JSON.stringify(before.system?.[f] ?? null) !== JSON.stringify(after.system?.[f] ?? null)) upd[`system.${f}`] = before.system?.[f] ?? null;
       }
+      if (Object.keys(upd).length) await item.update(upd);
     }
   }
   Hooks.callAll(`${MODULE_ID}.undo`, stack.length);

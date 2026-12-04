@@ -8,6 +8,7 @@ import { statusHandlers } from "./handlers/status.js";
 import { forgeHandlers } from "./handlers/forge.js";
 import { playHandlers } from "./handlers/play.js";
 import { mapHandlers } from "./handlers/maps.js";
+import { inventoryHandlers } from "./handlers/inventory.js";
 import { registerMapsUI } from "./maps-ui.js";
 import { registerStatsSettings } from "./stats.js";
 import { registerAutomationSettings, registerAutomationHooks } from "./automation.js";
@@ -16,9 +17,11 @@ import { undoGroup } from "./undo.js";
 import { registerChatButtons } from "./chat-buttons.js";
 import { restoreQueue } from "./queue.js";
 
-const HANDLERS = { ...sceneHandlers, ...encounterHandlers, ...statusHandlers, ...forgeHandlers, ...playHandlers, ...mapHandlers };
+const HANDLERS = { ...sceneHandlers, ...encounterHandlers, ...statusHandlers, ...forgeHandlers, ...playHandlers, ...mapHandlers, ...inventoryHandlers };
 const RECONNECT_MS = 5000;
 const UNDOABLE = new Set(["set-condition", "apply-effect", "remove-effect", "apply-damage", "heal"]);
+// Команды инвентаря: в снимок для отмены попадают ещё предметы и монеты.
+const INVENTORY_UNDOABLE = new Set(["remove-item", "transfer-item", "pay", "equip-item", "set-runes", "add-loot"]);
 
 let socket = null;
 let reconnectTimer = null;
@@ -168,11 +171,16 @@ async function handleRequest({ id, method, params }) {
     return reply({ ok: false, error: `Модуль не знает команду «${method}» — обновите модуль в Foundry до версии сервера.` });
   }
   try {
-    // В историю отмены — только команды, которые меняют HP, состояния и эффекты.
+    // В историю отмены — команды, которые меняют HP, состояния, эффекты и инвентарь.
     // Остальные (чтение, карты, Кузня) выполняются сразу и не ждут очереди автоматики.
+    const p = params ?? {};
+    const whom = p.tokens ?? p.who ?? p.token ?? (p.from && p.to ? `${p.from} → ${p.to}` : undefined);
+    const label = `Claude: ${method}${whom ? " → " + [].concat(whom).join(", ") : ""}`;
     const result = UNDOABLE.has(method)
-      ? await undoGroup(`Claude: ${method}${params?.tokens ? " → " + [].concat(params.tokens).join(", ") : ""}`, () => handler(params ?? {}))
-      : await handler(params ?? {});
+      ? await undoGroup(label, () => handler(p))
+      : INVENTORY_UNDOABLE.has(method)
+        ? await undoGroup(label, () => handler(p), { inventory: true })
+        : await handler(p);
     reply({ ok: true, result });
   } catch (e) {
     console.error(`[${MODULE_ID}] ${method}`, e);

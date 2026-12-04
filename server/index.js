@@ -605,13 +605,103 @@ tool(
 
 tool(
   "add-loot",
-  "Положить добычу в инвентарь моба или сундука на сцене: предметы из компендиума (с переводом) и монеты. " +
-  "Ориентир по ценности — таблица сокровищ GM Core для уровня партии; не больше доли от бюджета уровня на энкаунтер.",
+  "Положить предметы из компендиума (с переводом) и монеты в инвентарь токена на сцене: моба, сундука или героя " +
+  "(выдать награду, купленное). Ориентир по ценности добычи — таблица сокровищ GM Core для уровня партии. Отменяемо.",
   {
     scene: sceneArg,
-    token: z.string().describe("Токен моба: ID или имя"),
+    token: z.string().describe("Токен: ID или имя (моб, сундук, герой)"),
     items: z.array(z.object({ uuid: z.string(), quantity: z.number().int().min(1).optional() })).optional(),
     coins: z.object({ pp: z.number().int(), gp: z.number().int(), sp: z.number().int(), cp: z.number().int() }).partial().optional(),
+  }
+);
+
+// ---------- Инвентарь ----------
+
+const whoArg = z.string().describe("Чей инвентарь: имя/ID токена на сцене или актёра мира (героя можно по имени)");
+const itemArg = z.string().describe("Предмет: ID из get-inventory или название (рус./англ., можно часть)");
+const coinsArg = z.object({ pp: z.number().int().min(0), gp: z.number().int().min(0), sp: z.number().int().min(0), cp: z.number().int().min(0) }).partial();
+
+tool(
+  "get-inventory",
+  "Инвентарь героя, NPC или сундука: монеты, нагрузка, предметы с ID, количеством, где лежат (в руках, надето, при себе, " +
+  "в контейнере), вложены ли, руны оружия и доспехов. ID предметов — для remove-item / transfer-item / equip-item / set-runes.",
+  {
+    scene: sceneArg,
+    who: whoArg,
+    query: z.string().optional().describe("Фильтр по части названия"),
+    types: z.array(z.enum(["weapon", "armor", "shield", "equipment", "consumable", "treasure", "backpack", "book"])).optional(),
+  }
+);
+
+tool(
+  "remove-item",
+  "Забрать предмет у героя/NPC/сундука: удалить совсем или уменьшить количество (использовал расходник, потерял, " +
+  "отобрали). Содержимое удаляемого контейнера остаётся при себе. Отменяемо (undo).",
+  {
+    scene: sceneArg,
+    who: whoArg,
+    item: itemArg,
+    quantity: z.number().int().min(1).optional().describe("Сколько убрать; по умолчанию — весь стек"),
+  }
+);
+
+tool(
+  "transfer-item",
+  "Передать предмет от одного актёра другому: герой → герой, сундук → герой, герой → торговец. " +
+  "Складывается в стопку с такими же предметами получателя. Отменяемо (undo).",
+  {
+    scene: sceneArg,
+    from: z.string().describe("Кто отдаёт: имя/ID токена или актёра"),
+    to: z.string().describe("Кто получает: имя/ID токена или актёра"),
+    item: itemArg,
+    quantity: z.number().int().min(1).optional().describe("Сколько; по умолчанию — весь стек"),
+    container: z.string().optional().describe("Контейнер получателя (рюкзак и т. п.), куда положить"),
+  }
+);
+
+tool(
+  "pay",
+  "Списать монеты у героя/NPC (покупка, оплата, штраф). pf2e сам разменяет крупные монеты и вернёт сдачу. " +
+  "С to — деньги переходят другому (оплата торговцу, долг товарищу). Не хватает денег — ошибка, ничего не списано. Отменяемо (undo).",
+  {
+    scene: sceneArg,
+    who: whoArg,
+    coins: coinsArg.describe("Сумма: pp, gp, sp, cp"),
+    to: z.string().optional().describe("Кому отдать эти деньги"),
+  }
+);
+
+tool(
+  "equip-item",
+  "Как носить предмет: held — взять в руки (hands 1/2), worn — надеть (доспех, плащ, кольцо), carried — просто при себе, " +
+  "stowed — убрать в контейнер, dropped — бросить. invested — вложить/снять вложение (предметы с трейтом «вложение», лимит 10). " +
+  "Надетый доспех заменяет прежний. Отменяемо (undo).",
+  {
+    scene: sceneArg,
+    who: whoArg,
+    item: itemArg,
+    mode: z.enum(["held", "worn", "carried", "stowed", "dropped"]).optional(),
+    hands: z.number().int().min(1).max(2).optional().describe("Для held: в одной или двух руках"),
+    container: z.string().optional().describe("Для stowed: в какой контейнер"),
+    invested: z.boolean().optional(),
+  }
+);
+
+tool(
+  "set-runes",
+  "Руны оружия или доспеха: potency — усиление +1…+4, striking — разящая 1–3 (оружие), resilient — прочная 1–3 (доспех), " +
+  "руны свойств: property — заменить весь список, addProperty / removeProperty — добавить/убрать. " +
+  "Руны свойств по slug (flaming, frost, shock…) или русскому названию. Рун свойств не больше, чем усиление. Отменяемо (undo).",
+  {
+    scene: sceneArg,
+    who: whoArg,
+    item: itemArg,
+    potency: z.number().int().min(0).max(4).optional(),
+    striking: z.number().int().min(0).max(3).optional(),
+    resilient: z.number().int().min(0).max(3).optional(),
+    property: z.array(z.string()).optional(),
+    addProperty: z.array(z.string()).optional(),
+    removeProperty: z.array(z.string()).optional(),
   }
 );
 

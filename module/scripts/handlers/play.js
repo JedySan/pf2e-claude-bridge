@@ -1,5 +1,6 @@
 // Действия за персонажей (заклинания) и добыча для мобов.
 import { requireScene, hpOf, cellToXY, ensureEncounterFolder } from "../util.js";
+import { track } from "../undo.js";
 
 /** Токены сцены по ID или имени (однозначному). */
 function findTokens(scene, refs) {
@@ -186,7 +187,7 @@ export const playHandlers = {
     return { chest: chestToken.name, collected: report };
   },
 
-  /** Положить добычу в инвентарь моба или сундука: предметы из компендиума и монеты. */
+  /** Положить предметы из компендиума и монеты в инвентарь токена: моба, сундука или героя. */
   "add-loot": async ({ scene, token, items = [], coins }) => {
     const s = requireScene(scene);
     const [t] = findTokens(s, [token]);
@@ -205,6 +206,7 @@ export const playHandlers = {
       data.push(d);
       added.push(`${d.name}${it.quantity > 1 ? ` ×${it.quantity}` : ""}`);
     }
+    track(actor);
     if (data.length) await actor.createEmbeddedDocuments("Item", data);
 
     let coinText;
