@@ -705,6 +705,37 @@ tool(
   }
 );
 
+// ---------- Звуки ----------
+
+const soundArg = z.string().describe("Встроенный звук (rovagug/jaws, rovagug/tail, rovagug/quake, rovagug/roar, rovagug/devour, rovagug/swallow, rovagug/burst) или путь к аудиофайлу в данных Foundry (Sounds/...)");
+
+tool(
+  "list-sounds",
+  "Звуки: встроенные в модуль (короткие имена) и, с folder, аудиофайлы в папке данных Foundry (например Sounds).",
+  { folder: z.string().optional() }
+);
+
+tool(
+  "set-item-sound",
+  "Назначить звук ударам, способностям и заклинаниям существа: когда оно их применяет, звук играет у всех. " +
+  "Не играет на бросках урона и на спасбросках целей. sound пусто — убрать звук.",
+  {
+    scene: sceneArg,
+    who: z.string().describe("Существо: имя/ID токена на сцене или актёра мира"),
+    items: z.array(z.object({
+      item: z.string().describe("Удар, способность или заклинание: название или ID"),
+      sound: soundArg.optional(),
+      volume: z.number().min(0).max(1).optional().describe("Громкость 0–1, по умолчанию 0.8"),
+    })).min(1),
+  }
+);
+
+tool(
+  "play-sound",
+  "Сыграть звук у всех игроков прямо сейчас (атмосфера, событие, удар грома).",
+  { sound: soundArg, volume: z.number().min(0).max(1).optional() }
+);
+
 // ---------- Кузня существ (модуль jedysan-kuznya) ----------
 
 const tier = z.union([z.enum(["extreme", "high", "moderate", "low", "terrible"]), z.number()])

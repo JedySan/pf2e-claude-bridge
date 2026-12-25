@@ -9,6 +9,7 @@ import { forgeHandlers } from "./handlers/forge.js";
 import { playHandlers } from "./handlers/play.js";
 import { mapHandlers } from "./handlers/maps.js";
 import { inventoryHandlers } from "./handlers/inventory.js";
+import { soundHandlers, registerSoundHooks } from "./sounds.js";
 import { registerMapsUI } from "./maps-ui.js";
 import { registerStatsSettings } from "./stats.js";
 import { registerAutomationSettings, registerAutomationHooks } from "./automation.js";
@@ -17,7 +18,7 @@ import { undoGroup } from "./undo.js";
 import { registerChatButtons } from "./chat-buttons.js";
 import { restoreQueue } from "./queue.js";
 
-const HANDLERS = { ...sceneHandlers, ...encounterHandlers, ...statusHandlers, ...forgeHandlers, ...playHandlers, ...mapHandlers, ...inventoryHandlers };
+const HANDLERS = { ...sceneHandlers, ...encounterHandlers, ...statusHandlers, ...forgeHandlers, ...playHandlers, ...mapHandlers, ...inventoryHandlers, ...soundHandlers };
 const RECONNECT_MS = 5000;
 const UNDOABLE = new Set(["set-condition", "apply-effect", "remove-effect", "apply-damage", "heal"]);
 // Команды инвентаря: в снимок для отмены попадают ещё предметы и монеты.
@@ -55,6 +56,7 @@ Hooks.once("init", () => {
   registerAutomationHooks();
   registerChatButtons();
   registerMapsUI();
+  registerSoundHooks();
 });
 
 Hooks.once("ready", () => {
